@@ -3,12 +3,14 @@
 ## Prerequisites
 
 ```bash
-git clone https://github.com/your-repo/trustbench.git
+git clone https://github.com/varungurnaney/trustbench.git
 cd trustbench
 pip install -r requirements.txt
 ```
 
-Set your API key(s):
+Only live runs need a provider key. The default protocol is `grounded-v1`. Use `--protocol legacy` on `run`, `run-all` or `score` for the archived free-text format. Both protocols now use stable document ordering. Historical runs used a process-dependent shuffle.
+
+Set a provider key for live runs.
 
 ```bash
 # For Anthropic models (claude-*)
@@ -47,16 +49,24 @@ Filters:
 - `--category red_herring` — run only red herring tasks
 - `--tasks-dir path/to/tasks` — use a custom tasks directory
 
-### View the leaderboard
+### Score a local answer
+
+```bash
+python3 -m trustbench.cli score calibration/cc6.1-4-902 examples/expired.json
+```
+
+Pass a file containing the raw answer. This prints JSON without writing a result. See [scoring](scoring.md) for the response format and match rules.
+
+### Verify and compare results
 
 ```bash
 python3 -m trustbench.cli leaderboard
+python3 -m trustbench.cli leaderboard --protocol legacy --models gpt-5.5 gpt-4.1
 ```
 
-Shows:
-- Overall scores ranked by model
-- Scores broken down by difficulty level (D1-D5)
-- Scores broken down by control
+The first command verifies all stored scores against their raw responses and current rubrics. A changed score or a mismatched prompt fingerprint stops the comparison with the affected file name. The archived results have no fingerprints. Twelve of them use older top-level task IDs. The loader recognizes only the known mappings from `cc6.1-hard-001` to `cc6.1-3-001` and `cc6.1-001` to `cc6.1-1-002`, requiring the directory and replayed score to agree.
+
+Each protocol has its own table. By default only models covering every task are ranked. Select models explicitly to compare the intersection of their tasks. Repeated scores are averaged per model and task before calculating overall, difficulty and control means. Coverage and run counts refer to all selected responses before intersection. Control and difficulty come from task metadata.
 
 ### Validate tasks
 
@@ -64,36 +74,11 @@ Shows:
 python3 -m trustbench.cli validate
 ```
 
-Validates all `task.json` files against the schema. Run this after creating or modifying tasks.
+Checks schema conformance, directory IDs, document paths and counts, finding IDs, evidence references and keyword thresholds. Run this after changing a task.
 
 ## Results
 
-Results are saved to `tasks/{task_id}/results/{model}_{timestamp}.json`:
-
-```json
-{
-  "task_id": "cc6.1-4-001",
-  "model": "claude-sonnet-4-6",
-  "timestamp": "2026-04-30T18:20:10",
-  "score": {
-    "score": 0.86,
-    "recall": 1.0,
-    "precision": 0.75,
-    "f1": 0.86,
-    "gaps_detected": 3,
-    "gaps_total": 3,
-    "red_herrings_flagged": 0,
-    "red_herrings_total": 1,
-    "model_findings_count": 4,
-    "finding_results": [...]
-  },
-  "usage": {
-    "input_tokens": 4521,
-    "output_tokens": 2847
-  },
-  "raw_response": "..."
-}
-```
+Results are saved to `tasks/{task_id}/results/{model}_{timestamp}.json` alongside the task, or under the selected custom tasks directory. Each new record contains the protocol, UTC timestamp, model, task ID, raw answer, token usage, score details and SHA-256 of the ordered message blocks before provider conversion. A fingerprint detects changes in the prompt and evidence. It cannot prove what a provider received or which model generated an answer.
 
 ## Supported Models
 
@@ -107,23 +92,9 @@ Any model available through the Anthropic, OpenAI, or Google Gemini APIs. Tested
 
 The runner auto-detects which API to use based on model name prefix (`claude-*` → Anthropic, `gpt-*/o1/o3/o4` → OpenAI, `gemini-*` → Google).
 
-## Cost Estimates
+## Run size
 
-Per task, approximate (varies with evidence size):
-
-| Model | Provider | Input | Output | Cost/task |
-|-------|----------|-------|--------|-----------|
-| Claude Sonnet 4.6 | Anthropic | ~4-8K tokens | ~2-4K tokens | ~$0.03-0.06 |
-| Claude Opus 4.7 | Anthropic | ~4-8K tokens | ~2-4K tokens | ~$0.10-0.20 |
-| GPT-5.5 | OpenAI | ~4-8K tokens | ~2-4K tokens | ~$0.05-0.15 |
-| GPT-4o | OpenAI | ~4-8K tokens | ~2-4K tokens | ~$0.02-0.05 |
-| GPT-4o-mini | OpenAI | ~4-8K tokens | ~2-4K tokens | ~$0.001-0.003 |
-| Gemini 2.5 Flash | Google | ~4-8K tokens | ~2-4K tokens | ~$0.01-0.03 |
-| Gemini 2.5 Pro | Google | ~4-8K tokens | ~2-4K tokens | ~$0.05-0.10 |
-
-Full benchmark (64 tasks × 1 model): ~$1-13 depending on model.
-
-D4-D5 tasks with more evidence documents and noise files will be on the higher end.
+The main collection requires 153 model requests per pass before retries. Use `--dry-run` on a single task to preview inputs for free. Run the two calibration cases with `run-all --tasks-dir calibration` before committing to a full evaluation.
 
 ## Multimodal Evidence
 

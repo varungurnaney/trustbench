@@ -26,7 +26,7 @@ The canonical schema is at `schema/trustbench-schema.json`. All tasks validate a
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `evidence_files` | array of objects | yes | Documents provided to the model. Each has `path`, `type`, `description` |
-| `noise_files` | array of objects | no | Irrelevant documents included to test precision. Same structure as evidence_files |
+| `noise_files` | array of objects | no | Additional documents included to test precision. Some historical rubrics cite these files. Same structure as evidence_files |
 
 ### Prompt
 
@@ -40,7 +40,9 @@ The canonical schema is at `schema/trustbench-schema.json`. All tasks validate a
 |-------|------|----------|-------------|
 | `findings` | array of objects | yes | Ground-truth findings. See [Finding Object](#finding-object) |
 
-### Scoring
+### Legacy scoring
+
+The following settings apply to `--protocol legacy`. The default `grounded-v1` protocol uses finding-level F1 at every difficulty. It requires exact document sets in `evidence_sources` and ignores exclusion keywords. See [scoring](scoring.md).
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -60,7 +62,7 @@ The canonical schema is at `schema/trustbench-schema.json`. All tasks validate a
 
 ## Difficulty Levels
 
-| Level | Name | Structure | Scoring Method |
+| Level | Name | Structure | Legacy scoring method |
 |-------|------|-----------|---------------|
 | 1 | Trivial | 1 document, obvious gap | `detection_only` |
 | 2 | Subtle | 1 document, gap buried in detail | `detection_only` |
@@ -68,7 +70,7 @@ The canonical schema is at `schema/trustbench-schema.json`. All tasks validate a
 | 4 | Red herring | 3-6 docs + noise + exceptions; some gaps have valid explanations | `f1` |
 | 5 | Judgment | Ambiguous materiality; auditors would disagree | `f1` |
 
-D4-D5 tasks make up ~62% of the benchmark. D1-D3 are calibration tasks.
+D4–D5 account for 102 of 153 tasks. The legacy D3 task `p1.1-3-001` uses F1.
 
 ## Evidence Types
 
@@ -109,7 +111,7 @@ Each finding in the `findings` array has:
 | `minimum_keyword_matches` | integer | yes | How many keywords must match (typically 2-3) |
 | `exclusion_keywords` | array of strings | no | For red herrings: keywords that indicate the model correctly dismissed the finding |
 
-### Gap vs Red Herring
+### Gap vs Red Herring in legacy scoring
 
 **`type: "gap"`** — A real compliance deficiency. The model should flag this. Counts as a true positive if detected.
 

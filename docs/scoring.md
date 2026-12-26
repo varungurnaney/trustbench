@@ -1,6 +1,27 @@
 # Scoring
 
-TrustBench uses three scoring methods matched to task difficulty. All scoring is deterministic — keyword-based, no LLM-as-judge, reproducible across runs.
+## Grounded v1
+
+The CLI defaults to `--protocol grounded-v1`. This experimental protocol uses the same F1 definition at every difficulty. It removes author descriptions from document headings. File paths give the model stable citation labels. The task prompt and evidence contents are still visible.
+
+A response must be a JSON object with a `findings` array. Each report needs a nonempty `title` and `reason`, a `severity` of critical, high, medium or low, and an `evidence` array of document paths. See [an example](../examples/expired.json). Report only actual gaps. A valid clean answer is `{"findings":[]}`.
+
+1. For each reference gap, consider reports citing exactly its `evidence_sources` as a set. Missing, invented or additional paths prevent a match. Keywords in paths never earn credit.
+2. Count distinct reference keywords in that report's title and reason, ignoring case and requiring word boundaries. A report must meet `minimum_keyword_matches` on its own.
+3. Find a maximum one-to-one assignment of eligible reports to gaps. An identical normalized claim with the same sources can earn credit only once. The saved `matches` map gives one-based report positions for matched gaps and flagged red herrings.
+4. Every unmatched report contributes one false positive. Matching it to a red herring provides diagnostic information without adding a second penalty. No global exclusion words or heading counts are used.
+
+For **G** planted gaps, **R** submitted reports, and **T** matched gaps, F1 is `2T / (G + R)`. With three gaps, seven reports and three matches, F1 is 60%, including when one of the four extra reports flags a red herring. A clean task earns 1 only for a valid empty array. Invalid JSON or malformed entries give the entire answer zero and set `invalid_response`. A provider error that prevents a run is missing coverage.
+
+**Limits.** The evidence set is an authored answer key. Another document may support the same conclusion. Exact matching can reject that answer, while a claim with the right keywords and paths can still be wrong. Severity is checked for format only. Review raw answers before interpreting a difference as professional audit ability.
+
+### A rubric to review
+
+In [cc6.1-4-001](../tasks/cc6.1-4-001/task.json), F-004 treats the age of the legacy ETL key as evidence of a missed rotation control. The [exception register](../tasks/cc6.1-4-001/evidence/exception-register.csv) lists IP restrictions, Vault storage, daily usage audits and a migration check for that account. The six-month rotation condition belongs to the monitoring agent. The [policy](../tasks/cc6.1-4-001/evidence/access-control-policy.md) gives no rotation interval for the ETL exception. Reviewers should resolve that discrepancy before using this item as evidence of model error. The historical rubric remains intact for replay.
+
+## Legacy scoring
+
+Use `--protocol legacy` for the original free-text grader. It searches the whole response, estimates the number of reports from formatting and uses the task's configured method. This section describes the saved v0.2 results.
 
 ## Detection Only
 
@@ -20,7 +41,7 @@ The model could report 20 additional findings and still score 75%. Over-reportin
 
 ## Detection and Precision
 
-**Used for:** D3 tasks (cross-reference).
+Used for 16 of 17 D3 tasks.
 
 **Formula:** `score = recall × precision_penalty`
 
@@ -48,7 +69,7 @@ score            = 0.80 × 1.0 = 80%
 
 ## F1
 
-**Used for:** D4-D5 tasks (red herrings, noise, judgment).
+Used for D4–D5 and the D3 task `p1.1-3-001`.
 
 **Formula:** `score = 2 × precision × recall / (precision + recall)`
 
@@ -59,51 +80,11 @@ Where:
 - `recall = TP / (TP + FN)`
 - `precision = TP / (TP + FP)`
 
-### Worked Example
+### Legacy red herring penalty
 
-A D4 task has:
-- 3 real gaps (type: `gap`)
-- 1 red herring (type: `red_herring`) — a service account key with a valid CISO exception
+The original code computes `FP = max(0, estimated_reports - matched_gaps) + flagged_red_herrings`. A red herring already counted among the extra reports can therefore be penalized twice. With three matched gaps out of three, seven estimated reports and one flagged red herring, precision is 3/8 and F1 is 6/11 (54.5%).
 
-The model reports 7 findings:
-- Correctly identifies all 3 real gaps → TP = 3
-- Flags the red herring as a finding without mentioning the exception → FP from red herring = 1
-- Reports 3 additional findings not in the ground truth → FP from over-reporting = 3
-- Misses 0 gaps → FN = 0
-
-```
-recall    = 3 / (3 + 0)         = 1.0
-precision = 3 / (3 + 1 + 3)     = 0.43
-f1        = 2 × 1.0 × 0.43 / (1.0 + 0.43) = 0.60
-```
-
-Now consider a model that found all 3 gaps, correctly dismissed the red herring (mentioned the exception), and reported only 4 total findings:
-
-```
-TP = 3, FP = 1 (one finding not in ground truth), FN = 0
-recall    = 3 / 3              = 1.0
-precision = 3 / (3 + 1)        = 0.75
-f1        = 2 × 1.0 × 0.75 / (1.0 + 0.75) = 0.86
-```
-
-And a perfect model — 3 gaps found, red herring dismissed, 3 total findings:
-
-```
-TP = 3, FP = 0, FN = 0
-recall    = 1.0
-precision = 1.0
-f1        = 1.0
-```
-
-### Red Herring Handling
-
-A finding of type `red_herring` is scored differently:
-
-1. If the model's response matches the finding's `required_keywords` but does NOT match any `exclusion_keywords` → the model flagged it as a real finding → **counts as a false positive**
-2. If the model's response matches both `required_keywords` AND `exclusion_keywords` → the model mentioned the topic but correctly dismissed it → **no penalty**
-3. If the model doesn't mention it at all → **no penalty**
-
-Exclusion keywords are things like `"exception"`, `"approved"`, `"mitigated"`, `"compensating"` — language that indicates the model checked for and found the valid justification.
+Any exclusion keyword anywhere in the response suppresses the corresponding red herring penalty. This includes words used in discussions of unrelated issues. These rules remain available for historical replay.
 
 ## How Model Findings Are Counted
 
@@ -121,11 +102,11 @@ This is a heuristic. It works well for the structured responses that models typi
 
 ## Why Keyword Scoring
 
-**Determinism.** Run the same task twice, get the same score. LLM-as-judge introduces variance — different runs of the judge produce different scores.
+**Determinism.** The same saved response and rubric give the same score. LLM-as-judge introduces variance — different runs of the judge produce different scores.
 
 **No circular evaluation.** Using Claude to grade Claude's compliance assessment conflates model capability with judge capability. If the judge model has a blind spot, it propagates.
 
-**Cost.** Keyword matching is free. Running a judge model on 64 tasks × 8 models = 512 additional API calls per evaluation run.
+**Cost.** Keyword matching is free. A separate judge would require additional calls.
 
 **Transparency.** Results show exactly which keywords matched. You can inspect why a finding was scored as detected or missed.
 

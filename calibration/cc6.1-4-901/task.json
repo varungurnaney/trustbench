@@ -1,0 +1,59 @@
+{
+  "id": "cc6.1-4-901",
+  "version": "1.0",
+  "framework": "SOC2",
+  "control": "CC6.1",
+  "control_description": "Restrict production support access to its authorized time window.",
+  "difficulty": 4,
+  "category": "red_herring",
+  "evidence_files": [
+    {
+      "path": "evidence/grant-standard.md",
+      "type": "policy",
+      "description": "Temporary access standard"
+    },
+    {
+      "path": "evidence/approvals.csv",
+      "type": "spreadsheet",
+      "description": "Approval register"
+    },
+    {
+      "path": "evidence/entitlements.csv",
+      "type": "log",
+      "description": "Production entitlement snapshot"
+    }
+  ],
+  "prompt": "Assess temporary production access at the snapshot time. Report only grants enabled outside the approved window. Identify each affected grant by ID and username and explain the date comparison.",
+  "findings": [
+    {
+      "id": "F-001",
+      "type": "red_herring",
+      "severity": "low",
+      "title": "G-419 remains authorized",
+      "description": "The grant is valid through the end of December 31 UTC.",
+      "evidence_sources": [
+        "evidence/grant-standard.md",
+        "evidence/approvals.csv",
+        "evidence/entitlements.csv"
+      ],
+      "expected_reasoning": "Compare the enabled grant at noon UTC with its inclusive approved end date and check the register for an extension.",
+      "detection_criteria": {
+        "required_keywords": [
+          "G-419",
+          "rmora"
+        ],
+        "minimum_keyword_matches": 2
+      }
+    }
+  ],
+  "scoring": {
+    "method": "f1"
+  },
+  "metadata": {
+    "author": "TrustBench",
+    "created_date": "2026-12-26",
+    "estimated_human_time": "3 minutes",
+    "documents_count": 3,
+    "relevant_documents_count": 3
+  }
+}

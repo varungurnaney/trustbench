@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 @dataclass
@@ -50,38 +50,51 @@ def load_task(task_dir: str) -> Task:
     findings = []
     for f_raw in raw["findings"]:
         dc = f_raw["detection_criteria"]
-        findings.append(Finding(
-            id=f_raw["id"],
-            type=f_raw["type"],
-            severity=f_raw["severity"],
-            title=f_raw["title"],
-            description=f_raw["description"],
-            evidence_sources=f_raw["evidence_sources"],
-            expected_reasoning=f_raw["expected_reasoning"],
-            required_keywords=dc["required_keywords"],
-            minimum_keyword_matches=dc["minimum_keyword_matches"],
-            exclusion_keywords=dc.get("exclusion_keywords", []),
-        ))
+        findings.append(
+            Finding(
+                id=f_raw["id"],
+                type=f_raw["type"],
+                severity=f_raw["severity"],
+                title=f_raw["title"],
+                description=f_raw["description"],
+                evidence_sources=f_raw["evidence_sources"],
+                expected_reasoning=f_raw["expected_reasoning"],
+                required_keywords=dc["required_keywords"],
+                minimum_keyword_matches=dc["minimum_keyword_matches"],
+                exclusion_keywords=dc.get("exclusion_keywords", []),
+            )
+        )
 
-    image_extensions = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+    docs = raw["evidence_files"] + raw.get("noise_files", [])
+    paths = {doc["path"] for doc in docs}
+    if raw["id"] != task_path.parent.resolve().name:
+        raise ValueError("Task ID must match its directory name")
+    if len(paths) != len(docs) or raw["metadata"]["documents_count"] != len(docs):
+        raise ValueError("Duplicate paths or incorrect documents_count")
+    if len({f.id for f in findings}) != len(findings):
+        raise ValueError("Duplicate finding ID")
+    for finding in findings:
+        sources = set(finding.evidence_sources)
+        if not sources or not sources <= paths:
+            raise ValueError(f"{finding.id}: missing or unknown evidence sources")
+        keys = {k.strip().casefold() for k in finding.required_keywords}
+        if (
+            "" in keys
+            or len(keys) != len(finding.required_keywords)
+            or not 1 <= finding.minimum_keyword_matches <= len(keys)
+        ):
+            raise ValueError(f"{finding.id}: invalid keywords or match threshold")
 
-    evidence_content = []
-    for ef in raw["evidence_files"]:
-        p = Path(task_dir) / ef["path"]
-        if p.suffix.lower() in image_extensions:
-            evidence_content.append(f"[Screenshot: {p.name}]")
-        else:
-            with open(p) as f:
-                evidence_content.append(f.read())
+    def read_document(doc):
+        path = (task_path.parent / doc["path"]).resolve()
+        if not path.is_relative_to(task_path.parent.resolve()) or not path.is_file():
+            raise ValueError(f"Missing or external evidence: {doc['path']}")
+        if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp"}:
+            return f"[Screenshot: {path.name}]"
+        return path.read_text()
 
-    noise_content = []
-    for nf in raw.get("noise_files", []):
-        p = Path(task_dir) / nf["path"]
-        if p.suffix.lower() in image_extensions:
-            noise_content.append(f"[Screenshot: {p.name}]")
-        else:
-            with open(p) as f:
-                noise_content.append(f.read())
+    evidence_content = [read_document(doc) for doc in raw["evidence_files"]]
+    noise_content = [read_document(doc) for doc in raw.get("noise_files", [])]
 
     scoring = raw.get("scoring", {})
 

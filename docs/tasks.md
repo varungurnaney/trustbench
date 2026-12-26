@@ -1,4 +1,6 @@
-# Task Reference
+# Historical task walkthroughs
+
+This page covers an earlier subset. See the [full collection](../tasks/) and [shared-task results](comparison.md).
 
 20 tasks across 8 SOC 2 controls. 13 are D4-D5 (red herrings, noise, judgment). Results from 3 models: GPT-5.5, Claude Opus 4.7, Claude Sonnet 4.6.
 

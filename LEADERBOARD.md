@@ -1,6 +1,6 @@
-# TrustBench Leaderboard
+# Historical TrustBench leaderboard
 
-153 tasks. 17 compliance themes. 6 models. 920 total runs.
+These are the originally published v0.2 tables for six models and 920 saved runs, including repeats. GPT-5.5 covered 152 of 153 tasks. See the [shared-task comparison](docs/comparison.md) for a reproducible evaluation of the same responses with equal task weights. The observations below reflect the original analysis.
 
 ## Overall Rankings
 
@@ -60,8 +60,9 @@ D1-D2 are near-saturated (most models >90%). D4-D5 produce the differentiation.
 
 6. **F1 scoring favors concise models.** Sonnet reports fewer extra findings than Opus, which contributes to its higher precision. See the scoring caveat in the README.
 
-## Regenerate
+## Reproduce the shared-task comparison
 
 ```bash
-python3 -m trustbench.cli leaderboard
+python3 -m trustbench.cli leaderboard --protocol legacy --models \
+  claude-sonnet-4-6 gpt-5.5 claude-opus-4-7 claude-haiku-4-5-20251001 gpt-4.1 gpt-4o
 ```

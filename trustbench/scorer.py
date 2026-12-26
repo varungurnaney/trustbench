@@ -2,7 +2,8 @@
 
 import re
 from dataclasses import dataclass, field
-from .loader import Task, Finding
+
+from .loader import Finding, Task
 
 
 @dataclass

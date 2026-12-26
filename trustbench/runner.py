@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import mimetypes
-import time
 import random
+import time
 from pathlib import Path
 
+from .evaluation import DEFAULT_PROTOCOL, PROTOCOLS
+from .grounded import INSTRUCTIONS
 
 OPENAI_PREFIXES = ("gpt-", "o1", "o3", "o4")
 GEMINI_PREFIXES = ("gemini-",)
@@ -36,6 +40,7 @@ def _encode_image(path: str) -> tuple[str, str]:
 
 def call_anthropic(model: str, content: list, max_tokens: int = 8192) -> tuple[str, dict]:
     import anthropic
+
     client = anthropic.Anthropic()
     response = client.messages.create(
         model=model,
@@ -51,6 +56,7 @@ def call_anthropic(model: str, content: list, max_tokens: int = 8192) -> tuple[s
 
 def call_openai(model: str, content: list, max_tokens: int = 8192) -> tuple[str, dict]:
     import openai
+
     client = openai.OpenAI()
 
     oai_content = []
@@ -58,12 +64,14 @@ def call_openai(model: str, content: list, max_tokens: int = 8192) -> tuple[str,
         if block["type"] == "text":
             oai_content.append({"type": "text", "text": block["text"]})
         elif block["type"] == "image":
-            oai_content.append({
-                "type": "image_url",
-                "image_url": {
-                    "url": f"data:{block['source']['media_type']};base64,{block['source']['data']}",
-                },
-            })
+            oai_content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:{block['source']['media_type']};base64,{block['source']['data']}",
+                    },
+                }
+            )
 
     response = client.chat.completions.create(
         model=model,
@@ -80,9 +88,10 @@ def call_openai(model: str, content: list, max_tokens: int = 8192) -> tuple[str,
 
 
 def call_gemini(model: str, content: list, max_tokens: int = 8192) -> tuple[str, dict]:
+    import os
+
     from google import genai
     from google.genai import types
-    import os
 
     client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
@@ -91,10 +100,12 @@ def call_gemini(model: str, content: list, max_tokens: int = 8192) -> tuple[str,
         if block["type"] == "text":
             parts.append(types.Part.from_text(text=block["text"]))
         elif block["type"] == "image":
-            parts.append(types.Part.from_bytes(
-                data=base64.standard_b64decode(block["source"]["data"]),
-                mime_type=block["source"]["media_type"],
-            ))
+            parts.append(
+                types.Part.from_bytes(
+                    data=base64.standard_b64decode(block["source"]["data"]),
+                    mime_type=block["source"]["media_type"],
+                )
+            )
 
     response = client.models.generate_content(
         model=model,
@@ -125,33 +136,31 @@ def call_model(model: str, content: list, max_retries: int = 3) -> tuple[str, di
         except Exception as e:
             if attempt == max_retries - 1:
                 raise
-            wait = (2 ** attempt) + random.random()
+            wait = (2**attempt) + random.random()
             print(f"  Retry {attempt + 1}/{max_retries} after error: {e}")
             time.sleep(wait)
 
 
-def build_message_content(task) -> list:
-    all_docs = []
+def prompt_digest(content: list) -> str:
+    encoded = json.dumps(content, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
 
-    for i, ef in enumerate(task.evidence_files):
-        all_docs.append({
-            "description": ef["description"],
-            "content": task.evidence_content[i],
-            "path": ef["path"],
-            "type": ef.get("type", "policy"),
-        })
 
-    for i, nf in enumerate(task.noise_files):
-        all_docs.append({
-            "description": nf["description"],
-            "content": task.noise_content[i],
-            "path": nf["path"],
-            "type": nf.get("type", "policy"),
-        })
-
-    seed = hash(task.id) % (2**32)
-    rng = random.Random(seed)
-    rng.shuffle(all_docs)
+def build_message_content(task, protocol=DEFAULT_PROTOCOL) -> list:
+    if protocol not in PROTOCOLS:
+        raise ValueError(f"Unknown protocol: {protocol}")
+    all_docs = list(
+        zip(
+            task.evidence_files + task.noise_files,
+            task.evidence_content + task.noise_content,
+        )
+    )
+    # A stable permutation independent of Python's process-randomized hash().
+    # Matched variants with identical filenames must see the same order.
+    seed = "\0".join(sorted(doc["path"] for doc, _ in all_docs))
+    all_docs.sort(
+        key=lambda pair: hashlib.sha256((seed + "\0" + pair[0]["path"]).encode()).digest()
+    )
 
     content_blocks = []
 
@@ -168,40 +177,49 @@ The following documents have been provided for review:
 """
     content_blocks.append({"type": "text", "text": prompt_text})
 
-    for doc in all_docs:
+    for doc, content in all_docs:
+        # Author descriptions can give away both distractors and actual gaps.
+        heading = doc["path"] if protocol == "grounded-v1" else doc["description"]
         full_path = str(Path(task.task_dir) / doc["path"])
 
         if _is_image(full_path):
-            content_blocks.append({
-                "type": "text",
-                "text": f"\n### {doc['description']}\n\n[Screenshot: {Path(doc['path']).name}]\n",
-            })
+            content_blocks.append(
+                {
+                    "type": "text",
+                    "text": f"\n### {heading}\n\n[Screenshot: {Path(doc['path']).name}]\n",
+                }
+            )
             data, media_type = _encode_image(full_path)
-            content_blocks.append({
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": media_type,
-                    "data": data,
-                },
-            })
+            content_blocks.append(
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": media_type,
+                        "data": data,
+                    },
+                }
+            )
         else:
-            content_blocks.append({
-                "type": "text",
-                "text": f"\n### {doc['description']}\n\n{doc['content']}\n\n---\n",
-            })
+            content_blocks.append(
+                {
+                    "type": "text",
+                    "text": f"\n### {heading}\n\n{content}\n\n---\n",
+                }
+            )
 
-    instructions = f"""
-## Instructions
-
-{task.prompt}
-
+    instructions = f"\n## Instructions\n\n{task.prompt}\n"
+    instructions += (
+        INSTRUCTIONS
+        if protocol == "grounded-v1"
+        else """
 For each finding, provide:
 1. A short title
 2. Which section of the document it relates to
 3. Why it's a gap (what's missing or insufficient)
 4. Severity (Critical / High / Medium / Low)
 """
+    )
     content_blocks.append({"type": "text", "text": instructions})
 
     return content_blocks

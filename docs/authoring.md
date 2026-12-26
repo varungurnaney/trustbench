@@ -63,7 +63,7 @@ Use an existing task as a template. The best templates:
 - **D4**: `tasks/cc6.1-4-001/task.json` (has red herrings + noise files)
 - **D5**: `tasks/a1.2-5-001/task.json` (judgment calls)
 
-Key fields to get right:
+The default scorer checks each finding separately. List the smallest complete set of supporting documents in `evidence_sources`. Use neutral filenames, since models see the paths. Keep answer hints out of the prompt and evidence. Author descriptions appear only in legacy mode.
 
 - `detection_criteria.required_keywords` — pick 7-10 keywords, varying in specificity. Include the specific entity name (e.g., `"jenkins-legacy"`), the category of issue (e.g., `"rotation"`), and the nature of the gap (e.g., `"expired"`).
 - `detection_criteria.minimum_keyword_matches` — use 2 for D1-D2, 3 for D3-D5. Higher thresholds reduce false detections but risk missing legitimate findings phrased differently.
@@ -89,16 +89,14 @@ Fix any schema errors before testing.
 
 ### 8. Spot-test
 
-Run the task against one model to verify the gaps are detectable and the keywords trigger correctly:
+Write a supported answer, a plausible false positive and an answer with the wrong evidence. Verify each before running a model. The [calibration pair](../calibration/) shows how to change one fact and flip the expected verdict.
 
 ```bash
-python3 -m trustbench.cli run tasks/your-task --model claude-sonnet-4-6
+python3 -m trustbench.cli run tasks/your-task --dry-run
+python3 -m trustbench.cli score tasks/your-task path/to/answer.json
 ```
 
-Check:
-- Do all planted gaps get detected? If not, broaden the keywords.
-- Does the model flag the red herrings? If not, the red herring might be too obviously benign — make it more ambiguous.
-- Does the keyword scorer match findings you'd consider correctly detected? If not, adjust `minimum_keyword_matches`.
+Check whether the rubric rewards a wrong account, an unrelated date or an unsupported inference. Ask a second reviewer to confirm the evidence and verdict. Avoid tuning thresholds to one model's wording.
 
 ## D4-D5 Design Patterns
 
